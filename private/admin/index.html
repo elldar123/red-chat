@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="az">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RED Admin · Söhbətlər</title>
+    <link rel="stylesheet" href="/admin-assets/admin.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="side-head">
+          <div class="side-brand">RED <span>ADMİN</span></div>
+          <button class="ghost-btn" id="logoutBtn" type="button">Çıxış</button>
+        </div>
+        <div class="side-tools">
+          <input id="searchInput" type="text" placeholder="Nömrə ilə axtar..." />
+          <div class="stats" id="stats">Müştəri: 0</div>
+          <div class="filters">
+            <button type="button" data-filter="all" class="active">Hamısı</button>
+            <button type="button" data-filter="open">Aktiv</button>
+            <button type="button" data-filter="closed">Bağlı</button>
+            <a href="/api/admin/export" download>Yedəyi yüklə ↓</a>
+          </div>
+          <div class="status-tools">
+            <div class="status-tools-head">
+              <span>Status · 24 saat</span>
+              <span id="statusCount">0</span>
+            </div>
+            <div class="status-publish">
+              <input id="statusInput" type="text" maxlength="500" placeholder="Yeni status yazın..." />
+              <button type="button" id="statusAttachBtn" title="Şəkil əlavə et">📎</button>
+              <input id="statusFileInput" type="file" accept="image/*" hidden />
+              <button type="button" id="statusPublishBtn">Yayınla</button>
+            </div>
+            <div class="status-list" id="statusList"></div>
+          </div>
+        </div>
+        <div class="customer-list" id="customerList"></div>
+      </aside>
+
+      <main class="main">
+        <header class="conv-head">
+          <div class="conv-title-wrap">
+            <div class="conv-title" id="convTitle">Müştəri seçilməyib</div>
+            <div class="conv-meta" id="convMeta">Soldakı siyahıdan bir söhbət seçin</div>
+          </div>
+          <button class="ghost-btn danger hidden" id="closeBtn" type="button">Söhbəti bağla</button>
+        </header>
+
+        <div class="conv-messages" id="convMessages">
+          <div class="empty-state">Soldan bir müştəri seçin</div>
+        </div>
+
+        <div class="reply-preview hidden" id="adminReplyPreview">
+          <div class="reply-preview-bar"></div>
+          <div class="reply-preview-body">
+            <span class="reply-preview-name" id="adminReplyName">Cavab</span>
+            <span class="reply-preview-text" id="adminReplyText"></span>
+          </div>
+          <button type="button" class="reply-preview-close" id="adminReplyCancel">×</button>
+        </div>
+
+        <div class="quick-bar hidden" id="quickBar">
+          <button type="button" id="quickBtn">⚡ Tez cavablar</button>
+          <div class="quick-list hidden" id="quickList"></div>
+        </div>
+
+        <form class="reply-form hidden" id="replyForm">
+          <button type="button" class="mini-btn" id="adminAttachBtn" title="Fayl">📎</button>
+          <input id="adminFileInput" type="file" accept="image/*,audio/*,.pdf,.doc,.docx,.txt,.zip" hidden />
+          <button type="button" class="mini-btn" id="adminStickerBtn" title="Stiker">😀</button>
+          <div class="admin-sticker-picker hidden" id="adminStickerPicker"></div>
+          <button type="button" class="mini-btn admin-mic" id="adminMicBtn" title="Səsli mesaj yaz">🎙</button>
+          <input id="replyInput" type="text" maxlength="2000" placeholder="Cavab yazın..." />
+          <button type="submit">Göndər</button>
+        </form>
+
+        <div class="admin-record-bar hidden" id="adminRecordBar">
+          <span class="record-dot"></span>
+          <span id="adminRecordTime">0:00</span>
+          <button type="button" id="adminRecordCancel">Ləğv et</button>
+          <button type="button" id="adminRecordSend">Göndər</button>
+        </div>
+      </main>
+    </div>
+
+    <div class="toast hidden" id="toast"></div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/admin-assets/admin.js"></script>
+  </body>
+</html>
