@@ -1,17 +1,22 @@
 services:
   - type: web
     name: red-chat
-    env: node
-    region: frankfurt
+    runtime: node
     plan: free
+    region: frankfurt
     buildCommand: npm install
     startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
       - key: BOT_TOKEN
         sync: false
       - key: TELEGRAM_CHAT_ID
         sync: false
+      - key: TELEGRAM_FORUM
+        value: "false"
       - key: ADMIN_KEY
         sync: false
       - key: ADMIN_PASSWORD
         sync: false
+      - key: NODE_ENV
+        value: production
