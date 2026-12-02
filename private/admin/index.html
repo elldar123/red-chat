@@ -16,6 +16,19 @@
         <div class="side-tools">
           <input id="searchInput" type="text" placeholder="Nömrə ilə axtar..." />
           <div class="stats" id="stats">Müştəri: 0</div>
+          <div class="analytics-box">
+            <div class="analytics-head">
+              <span>Analitika · bugün</span>
+              <button type="button" id="analyticsRefresh" title="Yenilə">⟳</button>
+            </div>
+            <div class="analytics-grid">
+              <div><b id="analyticsPage">0</b><span>Baxış</span></div>
+              <div><b id="analyticsChat">0</b><span>Söhbət</span></div>
+              <div><b id="analyticsMsg">0</b><span>Mesaj</span></div>
+              <div><b id="analyticsShare">0</b><span>Paylaşım</span></div>
+            </div>
+            <div class="analytics-foot" id="analyticsFoot">Yüklənir...</div>
+          </div>
           <div class="filters">
             <button type="button" data-filter="all" class="active">Hamısı</button>
             <button type="button" data-filter="open">Aktiv</button>

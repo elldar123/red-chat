@@ -82,6 +82,29 @@
     setTimeout(() => node.classList.add('hidden'), 2600);
   }
 
+  async function loadAnalytics() {
+    try {
+      const response = await fetch('/api/admin/analytics', { cache: 'no-store' });
+      if (!response.ok) throw new Error('analytics');
+      const data = await response.json();
+      const today = data.today || {};
+      const totals = data.totals || {};
+      $('analyticsPage').textContent = today.page_view || 0;
+      $('analyticsChat').textContent = today.chat_open || 0;
+      $('analyticsMsg').textContent = today.message_sent || 0;
+      $('analyticsShare').textContent = (today.share_click || 0) + (today.qr_download || 0);
+      $('analyticsFoot').textContent =
+        `Cəmi: ${totals.page_view || 0} baxış · ${totals.chat_open || 0} söhbət · ${totals.message_sent || 0} mesaj`;
+      if (data.updatedAt) {
+        $('analyticsRefresh').title =
+          'Son yenilənmə: ' +
+          new Date(data.updatedAt).toLocaleTimeString('az-AZ', { hour: '2-digit', minute: '2-digit' });
+      }
+    } catch {
+      $('analyticsFoot').textContent = 'Analitika əlçatmazdır';
+    }
+  }
+
   function renderList() {
     const query = $('searchInput').value.trim().toLowerCase();
     const list = $('customerList');
@@ -744,4 +767,8 @@
     await fetch('/api/admin/logout', { method: 'POST' });
     window.location.href = '/admin';
   });
+
+  $('analyticsRefresh')?.addEventListener('click', loadAnalytics);
+  loadAnalytics();
+  setInterval(loadAnalytics, 60000);
 })();

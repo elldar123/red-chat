@@ -105,6 +105,66 @@ function writeJson(file, value) {
   }
 }
 
+/* ------------------------------ Analitika ------------------------------ */
+
+const ANALYTICS_FILE = path.join(__dirname, 'data', 'analytics.json');
+const ANALYTICS_EVENTS = new Set([
+  'page_view',
+  'chat_open',
+  'message_sent',
+  'install_prompt',
+  'pwa_installed',
+  'share_click',
+  'qr_download',
+]);
+const ANALYTICS_KEEP_DAYS = 90;
+
+function emptyAnalytics() {
+  return { totals: {}, days: {}, pages: {}, firstAt: Date.now(), updatedAt: Date.now() };
+}
+
+let analytics = readJson(ANALYTICS_FILE, emptyAnalytics());
+if (!analytics || typeof analytics !== 'object') analytics = emptyAnalytics();
+if (!analytics.totals || typeof analytics.totals !== 'object') analytics.totals = {};
+if (!analytics.days || typeof analytics.days !== 'object') analytics.days = {};
+if (!analytics.pages || typeof analytics.pages !== 'object') analytics.pages = {};
+if (!analytics.firstAt) analytics.firstAt = Date.now();
+
+let analyticsTimer = null;
+
+function saveAnalytics() {
+  analytics.updatedAt = Date.now();
+  writeJson(ANALYTICS_FILE, analytics);
+}
+
+function trackEvent(name, pathName = '') {
+  if (!ANALYTICS_EVENTS.has(name)) return false;
+
+  const day = new Date().toISOString().slice(0, 10);
+  analytics.totals[name] = (Number(analytics.totals[name]) || 0) + 1;
+
+  if (!analytics.days[day] || typeof analytics.days[day] !== 'object') {
+    analytics.days[day] = {};
+  }
+  analytics.days[day][name] = (Number(analytics.days[day][name]) || 0) + 1;
+
+  if (name === 'page_view' && pathName) {
+    const cleanPath = String(pathName).split('?')[0].slice(0, 80) || '/';
+    analytics.pages[cleanPath] = (Number(analytics.pages[cleanPath]) || 0) + 1;
+  }
+
+  // Köhnə günləri təmizlə.
+  const days = Object.keys(analytics.days).sort();
+  while (days.length > ANALYTICS_KEEP_DAYS) {
+    delete analytics.days[days.shift()];
+  }
+
+  analytics.updatedAt = Date.now();
+  clearTimeout(analyticsTimer);
+  analyticsTimer = setTimeout(saveAnalytics, 1200);
+  return true;
+}
+
 // Statuslar 24 saat saxlanılır, sonra avtomatik gizlənir.
 let statuses = readJson(STATUS_FILE, []);
 if (!Array.isArray(statuses)) statuses = [];
@@ -792,6 +852,7 @@ io.on('connection', (socket) => {
       });
       socket.emit('presence:operator', operatorPresencePayload());
       markOperatorMessagesRead(session.id);
+      trackEvent('chat_open');
     } catch (err) {
       console.error('[socket] chat:start xətası:', err.message);
       socket.emit('chat:error', { message: 'Söhbət başladılmadı.' });
@@ -824,6 +885,7 @@ io.on('connection', (socket) => {
 
     await notifyTelegram(sessions[sessionId], clean, safeMedia);
     setMessageStatus(sessionId, message.id, 'delivered');
+    trackEvent('message_sent');
   });
 
   socket.on('admin:join', () => {
@@ -1007,6 +1069,41 @@ app.get('/api/health', (_req, res) => {
     operatorsOnline: adminSockets.size,
     statuses: activeStatuses().length,
     activeSessions: Object.values(sessions).filter((item) => item.status === 'open').length,
+  });
+});
+
+/* ------------------------------ Analitika API ------------------------------ */
+
+app.post('/api/analytics/event', (req, res) => {
+  const event = String(req.body?.event || '').trim();
+  const pathName = String(req.body?.path || '').trim();
+  if (!trackEvent(event, pathName)) {
+    return res.status(400).json({ ok: false, error: 'Naməlum hadisə' });
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/analytics', (req, res) => {
+  if (!isAdminRequest(req)) return res.status(401).json({ error: 'İcazə yoxdur' });
+
+  const today = new Date().toISOString().slice(0, 10);
+  const days = Object.keys(analytics.days)
+    .sort()
+    .slice(-14)
+    .map((day) => ({ day, ...analytics.days[day] }));
+
+  const pages = Object.entries(analytics.pages || {})
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .slice(0, 10)
+    .map(([pathName, count]) => ({ path: pathName, count: Number(count) || 0 }));
+
+  res.json({
+    ok: true,
+    totals: analytics.totals,
+    today: analytics.days[today] || {},
+    days,
+    pages,
+    updatedAt: analytics.updatedAt || 0,
   });
 });
 
