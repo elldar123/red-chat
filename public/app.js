@@ -20,6 +20,8 @@ const offlineBanner = $('offlineBanner');
 const emojiPicker = $('emojiPicker');
 
 let currentSessionId = localStorage.getItem('red_chat_session') || null;
+let savedPhone = localStorage.getItem('red_chat_phone') || '';
+let starting = false;
 let sessionStatus = 'open';
 let lastDay = null;
 let lastRole = null;
@@ -517,8 +519,14 @@ function normalizePhone(raw) {
 
 /* -------------------------- Başlatma ekranı -------------------------- */
 
-startBtn.addEventListener('click', () => {
-  const phone = normalizePhone(phoneInput.value);
+function startChat(rawPhone) {
+  if (starting) return;
+  if (!socket) {
+    addSystemNote('⚠️ Serverə qoşulma hələ tamamlanmayıb. Bir saniyə sonra yenidən cəhd edin.');
+    return;
+  }
+
+  const phone = normalizePhone(rawPhone);
   const validChars = /^[+()\d\s-]+$/.test(phone);
   const digitCount = phone.replace(/\D/g, '').length;
 
@@ -529,10 +537,16 @@ startBtn.addEventListener('click', () => {
   }
 
   phoneError.classList.add('hidden');
+  starting = true;
   startBtn.disabled = true;
   startBtn.textContent = 'Qoşulur...';
   socket.emit('chat:start', { phone, sessionId: currentSessionId });
-});
+}
+
+startBtn.addEventListener('click', () => startChat(phoneInput.value));
+
+// Qayıdan müştəri üçün nömrəni xatırla (eyni nömrə = eyni söhbət).
+if (savedPhone && !phoneInput.value) phoneInput.value = savedPhone;
 
 phoneInput.addEventListener('input', () => phoneError.classList.add('hidden'));
 phoneInput.addEventListener('keydown', (event) => {
@@ -844,6 +858,8 @@ updateSoundLabel();
 
 $('restartBtn').addEventListener('click', () => {
   localStorage.removeItem('red_chat_session');
+  localStorage.removeItem('red_chat_phone');
+  savedPhone = '';
   window.location.reload();
 });
 
@@ -853,6 +869,11 @@ socket.on('connect', () => {
   offlineBanner.classList.add('hidden');
   socket.emit('status:list');
   updateStatus();
+
+  // Səhifə yenilənibsə və nömrə yadda qalıbsa, söhbət avtomatik bərpa olunur.
+  if (!starting && savedPhone && currentSessionId && composer.classList.contains('hidden')) {
+    startChat(savedPhone);
+  }
 });
 
 socket.on('presence:operator', (data) => {
@@ -877,17 +898,22 @@ socket.on('status:removed', ({ id } = {}) => {
 
 socket.on('disconnect', () => {
   offlineBanner.classList.remove('hidden');
+  starting = false;
   updateStatus();
 });
 
 socket.on('chat:ready', (data) => {
   currentSessionId = data.sessionId;
+  savedPhone = data.phone || savedPhone;
+  starting = false;
   sessionStatus = data.status;
   if (data.presence) operatorPresence = data.presence;
   operatorTyping = false;
   clearTimeout(operatorTypingTimer);
   typingEl.classList.add('hidden');
   localStorage.setItem('red_chat_session', data.sessionId);
+  if (savedPhone) localStorage.setItem('red_chat_phone', savedPhone);
+  if (!phoneInput.value && savedPhone) phoneInput.value = savedPhone;
   $('menuPhone').textContent = data.phone || '—';
 
   renderMessages(data.messages);
@@ -947,6 +973,7 @@ socket.on('chat:status', ({ status }) => {
 });
 
 socket.on('chat:error', ({ message }) => {
+  starting = false;
   startBtn.disabled = false;
   startBtn.textContent = 'Söhbətə başla';
   addSystemNote(`⚠️ ${message || 'Bir xəta baş verdi.'}`);

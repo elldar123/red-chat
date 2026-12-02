@@ -57,7 +57,16 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-app.use('/uploads', express.static(UPLOAD_DIR));
+app.use(
+  '/uploads',
+  express.static(UPLOAD_DIR, {
+    setHeaders: (res) => {
+      // Yüklənən fayl HTML kimi açılsa belə skript işləməsin.
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    },
+  })
+);
 
 const uploadStorage = multer.diskStorage({
   destination: UPLOAD_DIR,
@@ -514,6 +523,73 @@ async function ensureForumTopic(session) {
   }
 }
 
+function telegramFileSource(media) {
+  return { source: path.join(UPLOAD_DIR, path.basename(media.url || '')) };
+}
+
+function safeCaption(value) {
+  const clean = String(value || '').trim();
+  // Telegram caption limiti 1024 simvoldur.
+  return clean ? clean.slice(0, 1024) : undefined;
+}
+
+// Media növünə uyğun ən yaxşı Telegram göndərmə üsulunu seçir.
+// Uyğunsuz format olduqda avtomatik növbəti üsula (səs → audio → sənəd) keçir.
+async function sendTelegramMedia(media, caption, extra = {}) {
+  if (!bot || !telegramTargetId || !media?.url) return null;
+
+  const src = telegramFileSource(media);
+  const withCaption = {
+    caption: safeCaption(caption),
+    parse_mode: 'HTML',
+    ...extra,
+  };
+  const withoutCaption = { ...extra };
+
+  async function attempt(label, send) {
+    try {
+      return await send();
+    } catch (err) {
+      console.warn(`[telegram] ${label} alınmadı:`, err.message);
+      return null;
+    }
+  }
+
+  if (media.type === 'image') {
+    return (
+      (await attempt('sendPhoto', () => bot.telegram.sendPhoto(telegramTargetId, src, withCaption))) ||
+      (await attempt('sendDocument', () => bot.telegram.sendDocument(telegramTargetId, src, withCaption)))
+    );
+  }
+
+  if (media.type === 'audio') {
+    return (
+      (await attempt('sendVoice', () => bot.telegram.sendVoice(telegramTargetId, src, withCaption))) ||
+      (await attempt('sendAudio', () => bot.telegram.sendAudio(telegramTargetId, src, withCaption))) ||
+      (await attempt('sendDocument', () => bot.telegram.sendDocument(telegramTargetId, src, withCaption)))
+    );
+  }
+
+  if (media.type === 'sticker') {
+    const isWebp =
+      String(media.mimeType || '').includes('webp') || /\.webp$/i.test(String(media.url || ''));
+    if (isWebp) {
+      const sent = await attempt('sendSticker', () =>
+        bot.telegram.sendSticker(telegramTargetId, src, withoutCaption)
+      );
+      if (sent) return sent;
+    }
+    return (
+      (await attempt('sendPhoto', () => bot.telegram.sendPhoto(telegramTargetId, src, withCaption))) ||
+      (await attempt('sendDocument', () => bot.telegram.sendDocument(telegramTargetId, src, withCaption)))
+    );
+  }
+
+  return attempt('sendDocument', () =>
+    bot.telegram.sendDocument(telegramTargetId, src, withCaption)
+  );
+}
+
 async function notifyTelegram(session, text, media = null) {
   if (!bot || !telegramTargetId) return;
 
@@ -534,38 +610,19 @@ async function notifyTelegram(session, text, media = null) {
     };
     if (threadId) extra.message_thread_id = threadId;
 
-    let sent;
+    let sent = null;
     const caption =
       `💬 ${escapeHtml(session.phone || '—')}\n` +
       (text ? `${escapeHtml(text)}\n` : '') +
       (media ? `📎 ${escapeHtml(media.fileName || media.type)}` : '');
 
-    if (media && media.type === 'image') {
-      sent = await bot.telegram.sendPhoto(telegramTargetId, media.url.startsWith('http') ? media.url : { source: path.join(UPLOAD_DIR, path.basename(media.url)) }, {
-        caption: caption || undefined,
-        parse_mode: 'HTML',
-        ...extra,
-      });
-    } else if (media && media.type === 'audio') {
-      // Səsli mesaj Telegram-da da səsli görünsün (fayl kimi yox).
-      sent = await bot.telegram.sendVoice(telegramTargetId, { source: path.join(UPLOAD_DIR, path.basename(media.url)) }, {
-        caption: caption || undefined,
-        parse_mode: 'HTML',
-        ...extra,
-      });
-    } else if (media && media.type === 'sticker') {
-      sent = await bot.telegram.sendAudio(telegramTargetId, { source: path.join(UPLOAD_DIR, path.basename(media.url)) }, {
-        caption: caption || undefined,
-        parse_mode: 'HTML',
-        ...extra,
-      });
-    } else if (media) {
-      sent = await bot.telegram.sendDocument(telegramTargetId, { source: path.join(UPLOAD_DIR, path.basename(media.url)) }, {
-        caption: caption || undefined,
-        parse_mode: 'HTML',
-        ...extra,
-      });
-    } else {
+    if (media) {
+      // Səs → voice, uyğun deyilsə audio, o da alınmasa sənəd kimi göndərilir.
+      sent = await sendTelegramMedia(media, caption, extra);
+    }
+
+    // Media göndərilməsə belə operator mətni görsün.
+    if (!sent) {
       sent = await bot.telegram.sendMessage(telegramTargetId, body, extra);
     }
 
@@ -602,11 +659,28 @@ async function notifyTelegramReply(session, message) {
   const label =
     message.text ||
     (message.type === 'audio' ? '🎙 Səsli mesaj' : message.fileName ? `📎 ${message.fileName}` : '📎 Media');
+  const extra = { parse_mode: 'HTML', message_thread_id: session.telegramTopicId };
+
   try {
+    // Operatorun səs/foto/fayl cavabı da Telegram-da görünsün.
+    if (message.mediaUrl && message.type !== 'text') {
+      const sent = await sendTelegramMedia(
+        {
+          url: message.mediaUrl,
+          type: message.type,
+          fileName: message.fileName,
+          mimeType: message.mimeType,
+        },
+        `↩️ <b>Siz cavab verdiniz</b>${message.text ? `\n\n${escapeHtml(message.text)}` : ''}`,
+        extra
+      );
+      if (sent) return;
+    }
+
     await bot.telegram.sendMessage(
       telegramTargetId,
       `↩️ <b>Siz cavab verdiniz</b>\n\n${escapeHtml(label)}`,
-      { parse_mode: 'HTML', message_thread_id: session.telegramTopicId }
+      extra
     );
   } catch (err) {
     console.warn('[telegram] cavab əks etdirilmədi:', err.message);
@@ -1185,39 +1259,70 @@ app.get('/api/admin/export', (req, res) => {
   res.send(payload);
 });
 
-app.post('/api/upload', upload.single('file'), (req, res) => {
-  const sessionId = String(req.body?.sessionId || '');
-  const session = sessions[sessionId];
-  const isAdmin = isAdminRequest(req);
-
-  if (!isAdmin && !session) {
-    return res.status(400).json({ error: 'Söhbət tapılmadı' });
+// Bəzi brauzerlər fayl adını latin1 kimi göndərir — UTF-8-ə çeviririk.
+function decodeUploadName(name) {
+  const value = String(name || '').trim();
+  if (!value) return '';
+  try {
+    const utf8 = Buffer.from(value, 'latin1').toString('utf8');
+    if (!utf8.includes('\uFFFD') && /[^\x00-\x7F]/.test(utf8)) return utf8;
+  } catch {
+    // Olduğu kimi saxla.
   }
-  if (!req.file) {
-    return res.status(400).json({ error: 'Fayl tapılmadı' });
-  }
+  return value;
+}
 
-  const requestedType = ['image', 'audio', 'file', 'sticker'].includes(req.body?.type)
-    ? req.body.type
-    : null;
-  const mimeType = req.file.mimetype || '';
-  let type = requestedType;
-  if (!type) {
-    if (mimeType.startsWith('image/')) type = 'image';
-    else if (mimeType.startsWith('audio/')) type = 'audio';
-    else type = 'file';
-  }
-  if (type === 'sticker' && !mimeType.startsWith('image/')) type = 'file';
+app.post(
+  '/api/upload',
+  (req, res, next) => {
+    upload.single('file')(req, res, (err) => {
+      if (!err) return next();
+      console.warn('[upload] xəta:', err.code || err.message);
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ error: 'Fayl çox böyükdür (maksimum 20 MB).' });
+      }
+      return res.status(400).json({ error: 'Fayl yüklənmədi. Yenidən cəhd edin.' });
+    });
+  },
+  (req, res) => {
+    const sessionId = String(req.body?.sessionId || '');
+    const session = sessions[sessionId];
+    const isAdmin = isAdminRequest(req);
 
-  res.json({
-    ok: true,
-    url: `/uploads/${req.file.filename}`,
-    type,
-    fileName: req.file.originalname,
-    fileSize: req.file.size,
-    mimeType,
-  });
-});
+    if (!isAdmin && !session) {
+      if (req.file) fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ error: 'Söhbət tapılmadı' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Fayl tapılmadı' });
+    }
+
+    const requestedType = ['image', 'audio', 'file', 'sticker'].includes(req.body?.type)
+      ? req.body.type
+      : null;
+    const mimeType = req.file.mimetype || '';
+    let type = requestedType;
+    if (!type) {
+      if (mimeType.startsWith('image/')) type = 'image';
+      else if (mimeType.startsWith('audio/')) type = 'audio';
+      else type = 'file';
+    }
+    if (type === 'sticker' && !mimeType.startsWith('image/')) type = 'file';
+
+    const fileName =
+      decodeUploadName(req.file.originalname).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 200) ||
+      req.file.filename;
+
+    res.json({
+      ok: true,
+      url: `/uploads/${req.file.filename}`,
+      type,
+      fileName,
+      fileSize: req.file.size,
+      mimeType,
+    });
+  }
+);
 
 app.post('/api/reply', (req, res) => {
   if (!ADMIN_KEY || req.body?.key !== ADMIN_KEY) {
